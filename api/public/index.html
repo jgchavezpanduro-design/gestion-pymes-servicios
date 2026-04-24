@@ -351,6 +351,14 @@ select.estado-select{border:none;background:transparent;font-size:12px;font-weig
         </div>
       </div>
       <div class="card">
+        <div class="card-title">Cambiar contraseña</div>
+        <div class="form-group"><label style="font-size:12px;color:var(--muted)">Contraseña actual</label><input type="password" id="pass-actual" placeholder="••••••••" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;margin-top:4px"></div>
+        <div class="form-group"><label style="font-size:12px;color:var(--muted)">Nueva contraseña</label><input type="password" id="pass-nueva" placeholder="Mínimo 6 caracteres" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;margin-top:4px"></div>
+        <div class="form-group"><label style="font-size:12px;color:var(--muted)">Confirmar nueva contraseña</label><input type="password" id="pass-confirmar" placeholder="Repite la nueva contraseña" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:13px;margin-top:4px"></div>
+        <button class="btn btn-primary" style="margin-top:4px" onclick="cambiarContrasena()">Cambiar contraseña</button>
+        <div id="pass-msg" style="display:none;margin-top:8px;font-size:13px"></div>
+      </div>
+      <div class="card">
         <div class="card-title">Repartidores</div>
         <div id="lista-repartidores" style="margin-bottom:10px"></div>
         <div style="display:flex;gap:8px">

@@ -817,6 +817,12 @@ app.put('/api/repartidores/:id', auth(), async (req, res) => {
   res.json({ok:true});
 });
 
+app.put('/api/pedidos/:id/pago', auth(), async (req, res) => {
+  const { pago } = req.body;
+  await pool.query('UPDATE pedidos SET pago=? WHERE id=?', [pago, req.params.id]);
+  res.json({ok:true});
+});
+
 // ── WHATSAPP WEBHOOK ──────────────────────────────────────────────────────
 const WHATSAPP_VERIFY_TOKEN = 'fruteria_ramiro_2026';
 
