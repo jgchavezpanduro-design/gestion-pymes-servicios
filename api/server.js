@@ -1403,18 +1403,18 @@ app.post('/api/b2c/checkout', authB2C(['cliente_b2c']), async (req, res) => {
     // Crear pedido
     const [pedidos] = await conn.query(`
       INSERT INTO pedidos (
-        negocio_id, cliente_id, tipo_pedido, estado, metodo_pago, total, notas
-      ) VALUES (?, ?, 'b2c', 'nuevo', 'contado', ?, ?)
-    `, [negocio_id, null, total, notas || 'Pedido B2C']);
+        negocio_id, cliente_b2c_id, tipo_pedido, estado, pago, total, notas, fecha
+      ) VALUES (?, ?, 'b2c', 'nuevo', 'contado', ?, ?, CURDATE())
+    `, [negocio_id, cliente_id, total, notas || 'Pedido B2C']);
 
     const pedido_id = pedidos.insertId;
 
     // Migrar items a pedido_items
     for (const item of items) {
       await conn.query(`
-        INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, tipo_unidad)
-        VALUES (?, ?, ?, ?, ?)
-      `, [pedido_id, item.producto_id, item.cantidad, item.precio_unitario, item.unidad]);
+        INSERT INTO pedido_items (pedido_id, producto_nombre, cantidad, unidad, precio_unitario, tipo_unidad)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, [pedido_id, item.nombre, item.cantidad, item.unidad, item.precio_unitario, item.unidad]);
 
       // Actualizar stock
       await conn.query(
@@ -1460,14 +1460,14 @@ app.get('/api/b2c/pedidos', authB2C(['cliente_b2c']), async (req, res) => {
     const [pedidos] = await pool.query(`
       SELECT
         p.id,
-        p.fecha_pedido,
+        p.fecha,
         p.estado,
         p.total,
-        p.metodo_pago,
+        p.pago,
         p.notas
       FROM pedidos p
       WHERE p.cliente_b2c_id=? AND p.negocio_id=? AND p.tipo_pedido='b2c'
-      ORDER BY p.fecha_pedido DESC
+      ORDER BY p.fecha DESC
     `, [cliente_id, negocio_id]);
 
     res.json(pedidos);
