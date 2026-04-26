@@ -1,5 +1,5 @@
-CREATE DATABASE IF NOT EXISTS gestion_negocios CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE gestion_negocios;
+CREATE DATABASE IF NOT EXISTS gestion_servicios CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE gestion_servicios;
 
 CREATE TABLE IF NOT EXISTS negocios (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS productos (
   costo_compra DECIMAL(10,2) DEFAULT 0,
   precio_venta DECIMAL(10,2) DEFAULT 0,
   merma_pct DECIMAL(5,2) DEFAULT 0,
+  descripcion TEXT,
+  imagen VARCHAR(255),
+  stock_actual DECIMAL(10,3) DEFAULT 100,
+  categoria_fruta TINYINT DEFAULT 0,
+  categoria_verdura TINYINT DEFAULT 0,
   activo TINYINT DEFAULT 1,
   FOREIGN KEY (negocio_id) REFERENCES negocios(id)
 );
@@ -95,7 +100,7 @@ CREATE TABLE IF NOT EXISTS repartidores (
   FOREIGN KEY (negocio_id) REFERENCES negocios(id)
 );
 
-ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS repartidor VARCHAR(100) DEFAULT NULL;
+ALTER TABLE pedidos ADD COLUMN repartidor VARCHAR(100) DEFAULT NULL;
 
 CREATE TABLE IF NOT EXISTS movimientos (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -119,11 +124,11 @@ INSERT INTO usuarios (nombre, email, password_hash, rol, negocio_id) VALUES
 ('Administrador', 'admin@gestion.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.', 'admin', NULL),
 ('Frutería Demo', 'fruteria@demo.com', '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.', 'cliente', 1);
 
-INSERT INTO productos (negocio_id, nombre, unidad, costo_compra, precio_venta, merma_pct) VALUES
-(1,'Papa','kg',18,28,5),(1,'Fresa','kg',32,52,20),(1,'Jitomate','kg',22,35,10),
-(1,'Limón','kg',15,25,8),(1,'Aguacate','kg',45,70,12),(1,'Cilantro','manojo',8,15,15),
-(1,'Mango','kg',25,40,18),(1,'Zanahoria','kg',14,22,6),
-(2,'Aguacate','kg',45,0,12),(2,'Limón','kg',15,0,8),(2,'Jitomate','kg',22,0,10);
+INSERT INTO productos (negocio_id, nombre, unidad, costo_compra, precio_venta, merma_pct, stock_actual, categoria_fruta, categoria_verdura) VALUES
+(1,'Papa','kg',18,28,5,100,0,1),(1,'Fresa','kg',32,52,20,100,1,0),(1,'Jitomate','kg',22,35,10,100,0,1),
+(1,'Limón','kg',15,25,8,100,1,0),(1,'Aguavate','kg',45,70,12,100,1,0),(1,'Cilantro','manojo',8,15,15,100,0,1),
+(1,'Mango','kg',25,40,18,100,1,0),(1,'Zanahoria','kg',14,22,6,100,0,1),
+(2,'Aguacate','kg',45,0,12,100,1,0),(2,'Limón','kg',15,0,8,100,1,0),(2,'Jitomate','kg',22,0,10,100,0,1);
 
 INSERT INTO gastos_fijos (negocio_id, concepto, monto, variable) VALUES
 (1,'Renta local',4500,0),(1,'Electricidad CFE',950,1),(1,'Agua',180,0),

@@ -1,0 +1,15 @@
+version: '3.8'
+services:
+  db:
+    image: mysql:8.0
+    container_name: saas_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: gestion_servicios
+      MYSQL_USER: servicios_user
+      MYSQL_PASSWORD: 289dc9be4ee32f9c7edd40ab23a1ec96
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/1-init.sql
+      - ./api/sql/schema-b2c.sql:/docker-entrypoint-initdb.d/2-init-b2c.sql

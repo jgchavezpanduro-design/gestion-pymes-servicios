@@ -968,3 +968,559 @@ app.delete('/api/usuarios/:id', auth(), async (req, res) => {
   await pool.query('UPDATE usuarios SET activo=0 WHERE id=?', [req.params.id]);
   res.json({ ok: true });
 });
+
+// ===== RUTAS B2C PARA FRUTERÍAS =====
+// Prefix: /api/b2c
+
+// Actualizar middleware auth para soportar clientes B2C
+function authB2C(roles = []) {
+  return async (req, res, next) => {
+    const token = req.headers.authorization?.split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Sin token' });
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET);
+
+      // Soportar tanto usuarios admin como clientes B2C
+      let user;
+      if (decoded.role === 'cliente_b2c') {
+        const [clientes] = await pool.query(
+          'SELECT * FROM clientes_b2c WHERE id = ? AND activo=1',
+          [decoded.userId]
+        );
+        user = clientes[0];
+      } else {
+        // Usuarios existentes (admin, cliente)
+        const [users] = await pool.query(
+          'SELECT * FROM usuarios WHERE id = ? AND activo=1',
+          [decoded.userId]
+        );
+        user = users[0];
+      }
+
+      if (!user) return res.status(401).json({ error: 'Usuario inválido' });
+
+      // Verificar roles
+      const userRole = decoded.role === 'cliente_b2c' ? 'cliente_b2c' : decoded.rol;
+      if (roles.length && !roles.includes(userRole)) {
+        return res.status(403).json({ error: 'Sin permiso' });
+      }
+
+      req.user = { ...user, role: userRole };
+      next();
+    } catch (e) {
+      console.error('Error en authB2C:', e);
+      res.status(401).json({ error: 'Token inválido' });
+    }
+  };
+}
+
+// Registro de cliente B2C
+app.post('/api/b2c/register', async (req, res) => {
+  try {
+    const { negocio_id, nombre, email, password, telefono, direccion } = req.body;
+
+    if (!negocio_id || !nombre || !email || !password) {
+      return res.status(400).json({ error: 'Faltan campos requeridos' });
+    }
+
+    // Verificar que el negocio existe
+    const [negocios] = await pool.query('SELECT id FROM negocios WHERE id=?', [negocio_id]);
+    if (!negocios.length) return res.status(404).json({ error: 'Negocio no encontrado' });
+
+    // Verificar que el email no existe
+    const [existentes] = await pool.query(
+      'SELECT id FROM clientes_b2c WHERE email=? AND negocio_id=?',
+      [email, negocio_id]
+    );
+    if (existentes.length) return res.status(400).json({ error: 'El email ya está registrado' });
+
+    // Hash password
+    const password_hash = await bcrypt.hash(password, 10);
+
+    // Crear cliente
+    const [r] = await pool.query(
+      'INSERT INTO clientes_b2c (negocio_id, nombre, email, password_hash, telefono, direccion) VALUES (?,?,?,?,?,?)',
+      [negocio_id, nombre, email, password_hash, telefono || null, direccion || null]
+    );
+
+    // Generar token
+    const token = jwt.sign(
+      { userId: r.insertId, role: 'cliente_b2c', negocio_id },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    const [clientes] = await pool.query('SELECT id, nombre, email, negocio_id FROM clientes_b2c WHERE id=?', [r.insertId]);
+
+    res.json({
+      token,
+      cliente: clientes[0],
+      mensaje: 'Registro exitoso'
+    });
+  } catch (e) {
+    console.error('Error en registro B2C:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Login de cliente B2C
+app.post('/api/b2c/login', async (req, res) => {
+  try {
+    const { email, password, negocio_id } = req.body;
+
+    if (!email || !password || !negocio_id) {
+      return res.status(400).json({ error: 'Faltan campos requeridos' });
+    }
+
+    const [clientes] = await pool.query(
+      'SELECT * FROM clientes_b2c WHERE email=? AND negocio_id=? AND activo=1',
+      [email, negocio_id]
+    );
+
+    if (!clientes.length) return res.status(401).json({ error: 'Credenciales incorrectas' });
+
+    const cliente = clientes[0];
+    const ok = await bcrypt.compare(password, cliente.password_hash);
+    if (!ok) return res.status(401).json({ error: 'Credenciales incorrectas' });
+
+    const token = jwt.sign(
+      { userId: cliente.id, role: 'cliente_b2c', negocio_id },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    const { password_hash, ...clienteSinPass } = cliente;
+
+    res.json({
+      token,
+      cliente: clienteSinPass
+    });
+  } catch (e) {
+    console.error('Error en login B2C:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Catálogo de productos (público, no requiere auth)
+app.get('/api/b2c/productos', async (req, res) => {
+  try {
+    const { negocio_id, categoria, buscar } = req.query;
+
+    if (!negocio_id) {
+      return res.status(400).json({ error: 'negocio_id es requerido' });
+    }
+
+    let query = `
+      SELECT
+        id,
+        nombre,
+        descripcion,
+        precio_venta,
+        unidad,
+        stock_actual,
+        imagen,
+        categoria_fruta,
+        categoria_verdura,
+        merma_pct
+      FROM productos
+      WHERE negocio_id=? AND activo=1 AND stock_actual>0
+    `;
+    const params = [negocio_id];
+
+    if (categoria) {
+      query += ' AND (categoria_fruta=? OR categoria_verdura=?)';
+      params.push(categoria, categoria);
+    }
+
+    if (buscar) {
+      query += ' AND nombre LIKE ?';
+      params.push(`%${buscar}%`);
+    }
+
+    query += ' ORDER BY nombre ASC';
+
+    const [productos] = await pool.query(query, params);
+    res.json(productos);
+  } catch (e) {
+    console.error('Error en productos B2C:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Obtener carrito activo del cliente
+app.get('/api/b2c/carrito', authB2C(['cliente_b2c', 'admin']), async (req, res) => {
+  try {
+    const cliente_id = req.user.role === 'cliente_b2c' ? req.user.id : null;
+    const negocio_id = req.user.negocio_id || req.user.negocio_id;
+
+    let query = `
+      SELECT
+        ci.id,
+        ci.producto_id,
+        p.nombre,
+        p.descripcion,
+        p.imagen,
+        p.unidad,
+        ci.cantidad,
+        ci.precio_unitario,
+        ci.subtotal
+      FROM carrito_items ci
+      JOIN carritos_compras c ON ci.carrito_id = c.id
+      JOIN productos p ON ci.producto_id = p.id
+      WHERE c.activo=1 AND c.negocio_id=?
+    `;
+    const params = [negocio_id];
+
+    if (cliente_id) {
+      query += ' AND c.cliente_id=?';
+      params.push(cliente_id);
+    }
+
+    const [items] = await pool.query(query, params);
+
+    const total = items.reduce((sum, item) => sum + parseFloat(item.subtotal), 0);
+
+    res.json({ items, total });
+  } catch (e) {
+    console.error('Error en carrito obtener:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Agregar item al carrito
+app.post('/api/b2c/carrito/items', authB2C(['cliente_b2c']), async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { producto_id, cantidad } = req.body;
+    const cliente_id = req.user.id;
+    const negocio_id = req.user.negocio_id;
+
+    if (!producto_id || !cantidad || cantidad <= 0) {
+      return res.status(400).json({ error: 'producto_id y cantidad son requeridos' });
+    }
+
+    await conn.beginTransaction();
+
+    // Obtener producto
+    const [productos] = await conn.query(
+      'SELECT id, nombre, precio_venta, stock_actual FROM productos WHERE id=? AND negocio_id=? AND activo=1',
+      [producto_id, negocio_id]
+    );
+
+    if (!productos.length) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+
+    const producto = productos[0];
+
+    // Verificar stock
+    if (parseFloat(producto.stock_actual) < parseFloat(cantidad)) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Stock insuficiente' });
+    }
+
+    // Buscar o crear carrito activo
+    let [carritos] = await conn.query(
+      'SELECT id FROM carritos_compras WHERE cliente_id=? AND activo=1',
+      [cliente_id]
+    );
+
+    let carrito_id;
+    if (!carritos.length) {
+      const [r] = await conn.query(
+        'INSERT INTO carritos_compras (negocio_id, cliente_id) VALUES (?,?)',
+        [negocio_id, cliente_id]
+      );
+      carrito_id = r.insertId;
+    } else {
+      carrito_id = carritos[0].id;
+    }
+
+    // Verificar si el producto ya está en el carrito
+    const [existentes] = await conn.query(
+      'SELECT id, cantidad FROM carrito_items WHERE carrito_id=? AND producto_id=?',
+      [carrito_id, producto_id]
+    );
+
+    if (existentes.length) {
+      // Actualizar cantidad
+      const nuevaCantidad = parseFloat(existentes[0].cantidad) + parseFloat(cantidad);
+      await conn.query(
+        'UPDATE carrito_items SET cantidad=? WHERE id=?',
+        [nuevaCantidad, existentes[0].id]
+      );
+    } else {
+      // Agregar nuevo item
+      await conn.query(
+        'INSERT INTO carrito_items (carrito_id, producto_id, cantidad, precio_unitario) VALUES (?,?,?,?)',
+        [carrito_id, producto_id, cantidad, producto.precio_venta]
+      );
+    }
+
+    await conn.commit();
+
+    // Obtener carrito actualizado
+    const [items] = await pool.query(`
+      SELECT
+        ci.id,
+        ci.producto_id,
+        p.nombre,
+        p.unidad,
+        ci.cantidad,
+        ci.precio_unitario,
+        ci.subtotal
+      FROM carrito_items ci
+      JOIN carritos_compras c ON ci.carrito_id = c.id
+      JOIN productos p ON ci.producto_id = p.id
+      WHERE c.id=?
+    `, [carrito_id]);
+
+    const total = items.reduce((sum, item) => sum + parseFloat(item.subtotal), 0);
+
+    res.json({ items, total });
+  } catch (e) {
+    await conn.rollback();
+    console.error('Error en carrito agregar:', e);
+    res.status(500).json({ error: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// Eliminar item del carrito
+app.delete('/api/b2c/carrito/items/:id', authB2C(['cliente_b2c']), async (req, res) => {
+  try {
+    const item_id = req.params.id;
+    const cliente_id = req.user.id;
+    const negocio_id = req.user.negocio_id;
+
+    // Verificar que el item pertenece al carrito del cliente
+    const [items] = await pool.query(`
+      SELECT ci.id
+      FROM carrito_items ci
+      JOIN carritos_compras c ON ci.carrito_id = c.id
+      WHERE ci.id=? AND c.cliente_id=? AND c.negocio_id=? AND c.activo=1
+    `, [item_id, cliente_id, negocio_id]);
+
+    if (!items.length) {
+      return res.status(404).json({ error: 'Item no encontrado' });
+    }
+
+    await pool.query('DELETE FROM carrito_items WHERE id=?', [item_id]);
+
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Error en carrito eliminar:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Actualizar cantidad de item
+app.put('/api/b2c/carrito/items/:id', authB2C(['cliente_b2c']), async (req, res) => {
+  try {
+    const { cantidad } = req.body;
+    const item_id = req.params.id;
+    const cliente_id = req.user.id;
+    const negocio_id = req.user.negocio_id;
+
+    if (!cantidad || cantidad <= 0) {
+      return res.status(400).json({ error: 'Cantidad debe ser mayor a 0' });
+    }
+
+    // Verificar que el item pertenece al carrito del cliente
+    const [items] = await pool.query(`
+      SELECT ci.id, p.stock_actual
+      FROM carrito_items ci
+      JOIN carritos_compras c ON ci.carrito_id = c.id
+      JOIN productos p ON ci.producto_id = p.id
+      WHERE ci.id=? AND c.cliente_id=? AND c.negocio_id=? AND c.activo=1
+    `, [item_id, cliente_id, negocio_id]);
+
+    if (!items.length) {
+      return res.status(404).json({ error: 'Item no encontrado' });
+    }
+
+    if (parseFloat(items[0].stock_actual) < parseFloat(cantidad)) {
+      return res.status(400).json({ error: 'Stock insuficiente' });
+    }
+
+    await pool.query('UPDATE carrito_items SET cantidad=? WHERE id=?', [cantidad, item_id]);
+
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Error en carrito actualizar:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Checkout: Convertir carrito en pedido
+app.post('/api/b2c/checkout', authB2C(['cliente_b2c']), async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { direccion_entrega, notas } = req.body;
+    const cliente_id = req.user.id;
+    const negocio_id = req.user.negocio_id;
+
+    await conn.beginTransaction();
+
+    // Obtener carrito activo
+    const [carritos] = await conn.query(
+      'SELECT id FROM carritos_compras WHERE cliente_id=? AND activo=1',
+      [cliente_id]
+    );
+
+    if (!carritos.length) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'No hay carrito activo' });
+    }
+
+    const carrito_id = carritos[0].id;
+
+    // Obtener items del carrito
+    const [items] = await conn.query(`
+      SELECT
+        ci.id,
+        ci.producto_id,
+        ci.cantidad,
+        ci.precio_unitario,
+        ci.subtotal,
+        p.nombre,
+        p.unidad
+      FROM carrito_items ci
+      JOIN productos p ON ci.producto_id = p.id
+      WHERE ci.carrito_id=?
+    `, [carrito_id]);
+
+    if (!items.length) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'El carrito está vacío' });
+    }
+
+    // Calcular total
+    const total = items.reduce((sum, item) => sum + parseFloat(item.subtotal), 0);
+
+    // Crear pedido
+    const [pedidos] = await conn.query(`
+      INSERT INTO pedidos (
+        negocio_id, cliente_id, tipo_pedido, estado, metodo_pago, total, notas
+      ) VALUES (?, ?, 'b2c', 'nuevo', 'contado', ?, ?)
+    `, [negocio_id, null, total, notas || 'Pedido B2C']);
+
+    const pedido_id = pedidos.insertId;
+
+    // Migrar items a pedido_items
+    for (const item of items) {
+      await conn.query(`
+        INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, tipo_unidad)
+        VALUES (?, ?, ?, ?, ?)
+      `, [pedido_id, item.producto_id, item.cantidad, item.precio_unitario, item.unidad]);
+
+      // Actualizar stock
+      await conn.query(
+        'UPDATE productos SET stock_actual=stock_actual-? WHERE id=?',
+        [item.cantidad, item.producto_id]
+      );
+    }
+
+    // Actualizar pedido con cliente_b2c_id
+    await conn.query(
+      'UPDATE pedidos SET cliente_b2c_id=? WHERE id=?',
+      [cliente_id, pedido_id]
+    );
+
+    // Desactivar carrito
+    await conn.query(
+      'UPDATE carritos_compras SET activo=0 WHERE id=?',
+      [carrito_id]
+    );
+
+    await conn.commit();
+
+    res.json({
+      pedido_id,
+      mensaje: 'Pedido creado exitosamente',
+      total
+    });
+  } catch (e) {
+    await conn.rollback();
+    console.error('Error en checkout:', e);
+    res.status(500).json({ error: e.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// Historial de pedidos del cliente B2C
+app.get('/api/b2c/pedidos', authB2C(['cliente_b2c']), async (req, res) => {
+  try {
+    const cliente_id = req.user.id;
+    const negocio_id = req.user.negocio_id;
+
+    const [pedidos] = await pool.query(`
+      SELECT
+        p.id,
+        p.fecha_pedido,
+        p.estado,
+        p.total,
+        p.metodo_pago,
+        p.notas
+      FROM pedidos p
+      WHERE p.cliente_b2c_id=? AND p.negocio_id=? AND p.tipo_pedido='b2c'
+      ORDER BY p.fecha_pedido DESC
+    `, [cliente_id, negocio_id]);
+
+    res.json(pedidos);
+  } catch (e) {
+    console.error('Error en pedidos B2C:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Detalle de pedido específico
+app.get('/api/b2c/pedidos/:id', authB2C(['cliente_b2c']), async (req, res) => {
+  try {
+    const pedido_id = req.params.id;
+    const cliente_id = req.user.id;
+
+    // Obtener pedido
+    const [pedidos] = await pool.query(`
+      SELECT
+        p.id,
+        p.fecha_pedido,
+        p.estado,
+        p.total,
+        p.metodo_pago,
+        p.notas
+      FROM pedidos p
+      WHERE p.id=? AND p.cliente_b2c_id=? AND p.tipo_pedido='b2c'
+    `, [pedido_id, cliente_id]);
+
+    if (!pedidos.length) {
+      return res.status(404).json({ error: 'Pedido no encontrado' });
+    }
+
+    // Obtener items del pedido
+    const [items] = await pool.query(`
+      SELECT
+        pi.id,
+        pi.producto_id,
+        p.nombre,
+        pi.cantidad,
+        pi.precio_unitario,
+        pi.tipo_unidad,
+        (pi.cantidad * pi.precio_unitario) as subtotal
+      FROM pedido_items pi
+      JOIN productos p ON pi.producto_id = p.id
+      WHERE pi.pedido_id=?
+    `, [pedido_id]);
+
+    res.json({
+      pedido: pedidos[0],
+      items
+    });
+  } catch (e) {
+    console.error('Error en detalle pedido B2C:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
